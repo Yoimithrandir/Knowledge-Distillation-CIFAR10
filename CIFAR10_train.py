@@ -187,7 +187,8 @@ def train(args):
     # 准备数据
     train_loader, val_loader, _ = CIFAR10_get_dataloader(
         batch_size=args.batch_size,
-        num_workers=args.num_workers
+        num_workers=args.num_workers,
+        exclude_classes=args.exclude_classes
     )
     
     criterion = nn.CrossEntropyLoss().to(device)
@@ -210,6 +211,10 @@ def train(args):
     
     # 日志与 Checkpoint 存储配置
     exp_name = f"{args.model}_distill_from_{args.teacher_model}" if args.distill else args.model
+    if args.exclude_classes:
+        ex_str = "_".join(map(str, args.exclude_classes))
+        exp_name += f"_ex_{ex_str}"
+
     save_dir = os.path.join("checkpoints", "CIFAR10", exp_name)
     os.makedirs(save_dir, exist_ok=True)
     log_dir = os.path.join('runs', "CIFAR10", exp_name)
@@ -330,6 +335,8 @@ def train(args):
     print(f"Model: {args.model}")
     if args.distill:
         print(f"Distillation from: {args.teacher_model} (T={args.temperature}, alpha={args.alpha})")
+    if args.exclude_classes:
+        print(f"Excluded Classes: {args.exclude_classes}")
     print(f"Total Epochs: {args.n_epochs}")
     print(f"Total Iters: {iteration}")
     print(f"Time Elapsed: {total_time:.3f}s")
@@ -358,6 +365,8 @@ if __name__=='__main__':
                         help="distillation temperature T")
     parser.add_argument("--alpha", type=float, default=0.7, 
                         help="weight for soft target (loss = alpha * KD + (1-alpha) * CE)")
+    parser.add_argument("--exclude_classes", type=int, nargs='+', default=None,
+                        help="classes to exclude from dataset, e.g. --exclude_classes 0 1")
 
     # 基础训练参数
     parser.add_argument("--seed", type=int, default=127)

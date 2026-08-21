@@ -34,7 +34,7 @@ def create_model(model_name):
         raise ValueError(f"Unknown model: {model_name}. Available models: {list(MODEL_DICT.keys())}")
     return MODEL_DICT[model_name]()
 
-def validate(val_loader, model, device):
+def validate(val_loader, model, device, target_class=None, bias_value=0.0):
     model.eval()
     correct_top1 = 0
     total_samples = 0
@@ -45,6 +45,10 @@ def validate(val_loader, model, device):
             labels = labels.to(device, non_blocking=True)
 
             output = model(imgs)
+
+            #给指定类别的 Logits 加上偏置 (Bias)
+            if target_class is not None and bias_value != 0.0:
+                output[:, target_class] += bias_value
 
             # 计算 Top-1 匹配数
             _, pred = torch.max(output, dim=1)
@@ -97,10 +101,15 @@ def main(args):
     #开始测试
     print('=' * 60)
     print(f'Start evaluating [{model_name}] on CIFAR-10 Test Set...')
-    acc_top1, error_top1 = validate(test_loader, model, device)
+    if args.target_class is not None:
+        print(f'Applying Bias: +{args.bias_value} to Class [{args.target_class}]')
+    
+    acc_top1, error_top1 = validate(test_loader, model, device, target_class=args.target_class, bias_value=args.bias_value)
     
     print('=' * 60)
     print(f'Model          : {model_name}')
+    if args.target_class is not None:
+        print(f'Target Class   : {args.target_class} (Bias: {args.bias_value})')
     print(f'Test Accuracy (Top-1) : {acc_top1 * 100:.2f}%')
     print(f'Test Error    (Top-1) : {error_top1 * 100:.2f}%')
     print('=' * 60)
@@ -110,8 +119,12 @@ if __name__ == '__main__':
     
     # 模型设置
     parser.add_argument("--model_path", type=str, required=True, help="手动指定加载的 .pth 权重文件路径")
-    parser.add_argument("--model", type=str, choices=list(MODEL_DICT.keys()), default=None, help="显式指定模型架构（默认根据路径自动判断）")
+    parser.add_argument("--model", type=str, choices=list(MODEL_DICT.keys()), default="PlainNet20", help="显式指定模型架构")
     
+    # 偏置控制参数
+    parser.add_argument("--target_class", type=int, default=None, help="指定要加 bias 的类别 (例如: 0)")
+    parser.add_argument("--bias_value", type=float, default=0.0, help="给指定类别 Logits 增加的偏置数值 (例如: 2.5)")
+
     # 测试参数
     parser.add_argument("--seed", type=int, default=127)
     parser.add_argument("--batch_size", type=int, default=256)
