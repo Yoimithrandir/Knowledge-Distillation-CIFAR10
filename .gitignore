@@ -1,0 +1,11 @@
+checkpoints/
+
+logs/
+
+runs/
+
+data/
+
+*.png
+*.json
+*.pyc
