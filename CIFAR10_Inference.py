@@ -29,12 +29,12 @@ MODEL_DICT = {
     "PlainNet56": PlainNet56
 }
 
-def create_model(args):
-    if args.model not in MODEL_DICT:
-        raise ValueError(f"Unknown model: {args.model}")
-    return MODEL_DICT[args.model]()
+def create_model(model_name):
+    if model_name not in MODEL_DICT:
+        raise ValueError(f"Unknown model: {model_name}. Available models: {list(MODEL_DICT.keys())}")
+    return MODEL_DICT[model_name]()
 
-def validate(val_loader, model, device, args):
+def validate(val_loader, model, device):
     model.eval()
     correct_top1 = 0
     total_samples = 0
@@ -79,7 +79,9 @@ def main(args):
     seed_everything(seed=args.seed)
     device = 'cuda' if torch.cuda.is_available() else "cpu"
 
-    model = create_model(args)
+    # 如果未手动指定 model，尝试从路径名中自动推断模型名称
+    model_name = args.model
+    model = create_model(model_name)
     model.to(device)
 
     # 获取测试集数据加载器
@@ -88,24 +90,17 @@ def main(args):
         num_workers=args.num_workers,
     )
 
-    #根据参数选择加载的模型
-    if args.which_epoch is None:
-        filename = "best_model.pth"
-    else:
-        filename = f"epoch_{args.which_epoch}.pth"
-
-    checkpoint_path = os.path.join("checkpoints", "CIFAR10", args.model, filename)
-
-    load_checkpoint(checkpoint_path, model, device)
-    print(f"已加载Checkpoint: {checkpoint_path}")
+    # 加载指定的模型权重
+    load_checkpoint(args.model_path, model, device)
+    print(f"已加载权重路径: {args.model_path}")
 
     #开始测试
     print('=' * 60)
-    print(f'Start evaluating [{args.model}] on CIFAR-10 Test Set...')
-    acc_top1, error_top1 = validate(test_loader, model, device, args)
+    print(f'Start evaluating [{model_name}] on CIFAR-10 Test Set...')
+    acc_top1, error_top1 = validate(test_loader, model, device)
     
     print('=' * 60)
-    print(f'Model          : {args.model}')
+    print(f'Model          : {model_name}')
     print(f'Test Accuracy (Top-1) : {acc_top1 * 100:.2f}%')
     print(f'Test Error    (Top-1) : {error_top1 * 100:.2f}%')
     print('=' * 60)
@@ -114,15 +109,13 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="CIFAR-10 Model Evaluation")
     
     # 模型设置
-    parser.add_argument("--model", type=str, choices=list(MODEL_DICT.keys()), default='PlainNet20')
+    parser.add_argument("--model_path", type=str, required=True, help="手动指定加载的 .pth 权重文件路径")
+    parser.add_argument("--model", type=str, choices=list(MODEL_DICT.keys()), default=None, help="显式指定模型架构（默认根据路径自动判断）")
     
     # 测试参数
     parser.add_argument("--seed", type=int, default=127)
     parser.add_argument("--batch_size", type=int, default=256)
     parser.add_argument("--num_workers", type=int, default=1)
-    
-    #指定Epoch测量的参数（默认 None 即加载best_model.pth）
-    parser.add_argument("--which_epoch", type=int, default=None, help="指定测试的 epoch 编号，默认测试 best_model.pth")
 
     args = parser.parse_args()
     main(args)

@@ -12,6 +12,7 @@ from dataloader.CIFAR10dataloader import CIFAR10_get_dataloader
 
 import torch
 from torch import nn
+import torch.nn.functional as F
 from torch.utils.tensorboard import SummaryWriter
 from torch.amp import autocast, GradScaler
 
@@ -32,12 +33,10 @@ MODEL_DICT = {
     "PlainNet56": PlainNet56
 }
 
-def create_model(args):
-    if args.model not in MODEL_DICT:
-        raise ValueError(f"Unknown model: {args.model}. Available models: {list(MODEL_DICT.keys())}")
-    
-    # 动态获取对应的模型构建函数并实例化
-    model_fn = MODEL_DICT[args.model]
+def create_model(model_name):
+    if model_name not in MODEL_DICT:
+        raise ValueError(f"Unknown model: {model_name}. Available models: {list(MODEL_DICT.keys())}")
+    model_fn = MODEL_DICT[model_name]
     return model_fn()
 
 def get_parameter_groups(model, weight_decay):
@@ -71,6 +70,19 @@ def get_resnet110_scheduler(optimizer, warmup_iters=400):
             return 0.01       # 学习率为 0.1 * 0.01 = 0.001
 
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
+
+# Hinton 蒸馏损失函数
+def distillation_loss(student_logits, teacher_logits, labels, T, alpha):
+
+    soft_targets = F.softmax(teacher_logits / T, dim=1)
+    soft_prob = F.log_softmax(student_logits / T, dim=1)
+    # reduction='batchmean' 保证与数学上的 KL 散度一致
+    kl_loss = F.kl_div(soft_prob, soft_targets, reduction='batchmean') * (T ** 2)
+    
+    # 硬标签损失 (Cross Entropy)
+    ce_loss = F.cross_entropy(student_logits, labels)
+    
+    return alpha * kl_loss + (1.0 - alpha) * ce_loss
 
 def validate(val_loader, criterion, model, device, args):
     model.eval()
@@ -142,12 +154,38 @@ def seed_everything(seed):
 def train(args):
     #选择模型
     seed_everything(seed=args.seed)
-    device='cuda' if torch.cuda.is_available() else "cpu"
-    model=create_model(args)
+    device = 'cuda' if torch.cuda.is_available() else "cpu"
+    
+    #初始化学生模型
+    model = create_model(args.model)
     model.apply(init_weights)
     model.to(device)
-    #准备数据
-    train_loader,val_loader,_=CIFAR10_get_dataloader(
+    
+    #如果开启蒸馏，加载教师模型
+    teacher_model = None
+    if args.distill:
+        if args.teacher_model is None or args.teacher_path is None:
+            raise ValueError("Distillation is enabled, but --teacher_model or --teacher_path is missing!")
+        
+        print(f"--> Loading Teacher Model: {args.teacher_model} from {args.teacher_path}")
+        teacher_model = create_model(args.teacher_model)
+        
+        # 加载教师模型权重
+        teacher_ckpt = torch.load(args.teacher_path, map_location=device)
+        if "model_state_dict" in teacher_ckpt:
+            teacher_model.load_state_dict(teacher_ckpt["model_state_dict"])
+        else:
+            teacher_model.load_state_dict(teacher_ckpt)
+            
+        teacher_model.to(device)
+        teacher_model.eval()
+        
+        # 冻结教师模型的所有参数梯度
+        for param in teacher_model.parameters():
+            param.requires_grad = False
+
+    # 准备数据
+    train_loader, val_loader, _ = CIFAR10_get_dataloader(
         batch_size=args.batch_size,
         num_workers=args.num_workers
     )
@@ -171,9 +209,10 @@ def train(args):
     scaler = GradScaler("cuda") if args.amp else None
     
     # 日志与 Checkpoint 存储配置
-    save_dir = os.path.join("checkpoints", "CIFAR10", args.model)
+    exp_name = f"{args.model}_distill_from_{args.teacher_model}" if args.distill else args.model
+    save_dir = os.path.join("checkpoints", "CIFAR10", exp_name)
     os.makedirs(save_dir, exist_ok=True)
-    log_dir = os.path.join('runs', "CIFAR10", args.model)
+    log_dir = os.path.join('runs', "CIFAR10", exp_name)
     os.makedirs(log_dir, exist_ok=True)
     writer = SummaryWriter(log_dir)
 
@@ -210,15 +249,26 @@ def train(args):
 
             if args.amp:
                 with autocast('cuda'):
-                    output=model(imgs)
-                    loss=criterion(output,labels)
+                    student_logits = model(imgs)
+                    if args.distill:
+                        with torch.no_grad():
+                            teacher_logits = teacher_model(imgs)
+                        loss = distillation_loss(student_logits, teacher_logits, labels, args.temperature, args.alpha)
+                    else:
+                        loss = criterion(student_logits, labels)
 
                 scaler.scale(loss).backward()
                 scaler.step(optimizer)
                 scaler.update()
             else:
-                output=model(imgs)
-                loss=criterion(output,labels)     #此处loss为一个batch的平均
+                student_logits = model(imgs)
+                if args.distill:
+                    with torch.no_grad():
+                        teacher_logits = teacher_model(imgs)
+                    loss = distillation_loss(student_logits, teacher_logits, labels, args.temperature, args.alpha)
+                else:
+                    loss = criterion(student_logits, labels)
+
                 loss.backward()
                 optimizer.step()
             
@@ -229,7 +279,7 @@ def train(args):
             # 统计整个 Epoch 的指标
             batch_size = labels.size(0)
             running_loss += loss.item() * batch_size
-            _, pred = torch.max(output, dim=1)
+            _, pred = torch.max(student_logits, dim=1)
             running_corrects += (pred == labels).sum().item()
             total_samples += batch_size
 
@@ -278,6 +328,8 @@ def train(args):
     total_time=time.time()-start_time
     print("="*50)
     print(f"Model: {args.model}")
+    if args.distill:
+        print(f"Distillation from: {args.teacher_model} (T={args.temperature}, alpha={args.alpha})")
     print(f"Total Epochs: {args.n_epochs}")
     print(f"Total Iters: {iteration}")
     print(f"Time Elapsed: {total_time:.3f}s")
@@ -294,12 +346,23 @@ if __name__=='__main__':
     parser.add_argument("--model",type=str,
                         choices=list(MODEL_DICT.keys()),
                         default='PlainNet20',
-                        help='choose which model to train')
+                        help='choose which model to train (Student)')
     
+    # 蒸馏相关参数
+    parser.add_argument("--distill", action="store_true", help="enable knowledge distillation")
+    parser.add_argument("--teacher_model", type=str, choices=list(MODEL_DICT.keys()), default=None,
+                        help="teacher model architecture")
+    parser.add_argument("--teacher_path", type=str, default=None,
+                        help="path to teacher checkpoint (.pth)")
+    parser.add_argument("-T","--temperature", type=float, default=4.0, 
+                        help="distillation temperature T")
+    parser.add_argument("--alpha", type=float, default=0.7, 
+                        help="weight for soft target (loss = alpha * KD + (1-alpha) * CE)")
+
     # 基础训练参数
     parser.add_argument("--seed", type=int, default=127)
     parser.add_argument("--batch_size", type=int, default=128)
-    parser.add_argument("--num_workers", type=int, default=16)
+    parser.add_argument("--num_workers", type=int, default=1)
     parser.add_argument("--amp", action="store_true",help='use amp in training')
     parser.add_argument("--deep_Network", action="store_true",help='use learning rate warm up for deep Network')
 
