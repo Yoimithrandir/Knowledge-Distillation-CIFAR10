@@ -34,7 +34,7 @@ def create_model(model_name):
         raise ValueError(f"Unknown model: {model_name}. Available models: {list(MODEL_DICT.keys())}")
     return MODEL_DICT[model_name]()
 
-def validate(val_loader, model, device, target_class=None, bias_value=0.0):
+def validate(val_loader, model, device, target_classes=None, bias_value=0.0):
     model.eval()
     correct_top1 = 0
     total_samples = 0
@@ -46,9 +46,9 @@ def validate(val_loader, model, device, target_class=None, bias_value=0.0):
 
             output = model(imgs)
 
-            #给指定类别的 Logits 加上偏置 (Bias)
-            if target_class is not None and bias_value != 0.0:
-                output[:, target_class] += bias_value
+            # 给指定的所有类别的 Logits 加上同一个偏置
+            if target_classes and bias_value != 0.0:
+                output[:, target_classes] += bias_value
 
             # 计算 Top-1 匹配数
             _, pred = torch.max(output, dim=1)
@@ -83,7 +83,6 @@ def main(args):
     seed_everything(seed=args.seed)
     device = 'cuda' if torch.cuda.is_available() else "cpu"
 
-    # 如果未手动指定 model，尝试从路径名中自动推断模型名称
     model_name = args.model
     model = create_model(model_name)
     model.to(device)
@@ -101,15 +100,16 @@ def main(args):
     #开始测试
     print('=' * 60)
     print(f'Start evaluating [{model_name}] on CIFAR-10 Test Set...')
-    if args.target_class is not None:
-        print(f'Applying Bias: +{args.bias_value} to Class [{args.target_class}]')
+    if args.target_classes:
+        print(f'Applying Bias: {args.bias_value:+g} to Classes {args.target_classes}')
     
-    acc_top1, error_top1 = validate(test_loader, model, device, target_class=args.target_class, bias_value=args.bias_value)
+    # 传入多类列表 target_classes
+    acc_top1, error_top1 = validate(test_loader, model, device, target_classes=args.target_classes, bias_value=args.bias_value)
     
     print('=' * 60)
     print(f'Model          : {model_name}')
-    if args.target_class is not None:
-        print(f'Target Class   : {args.target_class} (Bias: {args.bias_value})')
+    if args.target_classes:
+        print(f'Target Classes : {args.target_classes} (Bias: {args.bias_value:+g})')
     print(f'Test Accuracy (Top-1) : {acc_top1 * 100:.2f}%')
     print(f'Test Error    (Top-1) : {error_top1 * 100:.2f}%')
     print('=' * 60)
@@ -121,9 +121,9 @@ if __name__ == '__main__':
     parser.add_argument("--model_path", type=str, required=True, help="手动指定加载的 .pth 权重文件路径")
     parser.add_argument("--model", type=str, choices=list(MODEL_DICT.keys()), default="PlainNet20", help="显式指定模型架构")
     
-    # 偏置控制参数
-    parser.add_argument("--target_class", type=int, default=None, help="指定要加 bias 的类别 (例如: 0)")
-    parser.add_argument("--bias_value", type=float, default=0.0, help="给指定类别 Logits 增加的偏置数值 (例如: 2.5)")
+    # target_classes 支持传入多个类别
+    parser.add_argument("--target_classes", type=int, nargs='+', default=None, help="指定要加 bias 的类别列表 (例如: 0 1 2)")
+    parser.add_argument("--bias_value", type=float, default=0.0, help="给指定类别 Logits 增加的偏置数值，支持负数 (例如: -2.5 或 3.0)")
 
     # 测试参数
     parser.add_argument("--seed", type=int, default=127)

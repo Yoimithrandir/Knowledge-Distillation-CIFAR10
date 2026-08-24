@@ -58,16 +58,18 @@ def get_parameter_groups(model, weight_decay):
         {'params': no_decay, 'weight_decay': 0.0}
     ]
 
-def get_resnet110_scheduler(optimizer, warmup_iters=400):
-    def lr_lambda(current_iter):
-        if current_iter < warmup_iters:
+# 对 DeepNetwork 采用warm up,使用不同的学习率调度器
+def deep_Network_scheduler(optimizer, warmup_epochs=1, milestones=[80, 120]):
+    def lr_lambda(current_epoch):
+        # Epoch 从 1 开始计算
+        if current_epoch <= warmup_epochs:
             return 0.1
-        if current_iter < 32000:
-            return 1.0        # 学习率为 0.1 * 1
-        elif current_iter < 48000:
-            return 0.1        # 学习率为 0.1 * 0.1 = 0.01
+        if current_epoch < milestones[0]:
+            return 1.0        # 学习率为 lr * 1.0
+        elif current_epoch < milestones[1]:
+            return 0.1        # 学习率为 lr * 0.1
         else:
-            return 0.01       # 学习率为 0.1 * 0.01 = 0.001
+            return 0.01       # 学习率为 lr * 0.01
 
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda=lr_lambda)
 
@@ -198,12 +200,12 @@ def train(args):
         momentum=args.momentum
     )
 
-    if args.deep_Network:
-        scheduler = get_resnet110_scheduler(optimizer, warmup_iters=400)
+    if args.warm_up:
+        scheduler = deep_Network_scheduler(optimizer, warmup_epochs=1, milestones=[82, 123])
     else:
         scheduler = torch.optim.lr_scheduler.MultiStepLR(
             optimizer,
-            milestones=[32000, 48000],
+            milestones=[80, 120],  # 对应原本的 32000 和 48000 iter
             gamma=0.1
         )
 
@@ -277,8 +279,6 @@ def train(args):
                 loss.backward()
                 optimizer.step()
             
-            # 学习率调整器按 iter 步进
-            scheduler.step()
             iteration += 1
 
             # 统计整个 Epoch 的指标
@@ -289,6 +289,8 @@ def train(args):
             total_samples += batch_size
 
         #整轮Epoch完成，计算本Epoch的平均训练Loss和Acc
+        scheduler.step()
+        
         epoch_train_loss = running_loss / total_samples
         epoch_train_acc = running_corrects / total_samples
         current_lr = optimizer.param_groups[0]["lr"]
@@ -373,7 +375,7 @@ if __name__=='__main__':
     parser.add_argument("--batch_size", type=int, default=128)
     parser.add_argument("--num_workers", type=int, default=1)
     parser.add_argument("--amp", action="store_true",help='use amp in training')
-    parser.add_argument("--deep_Network", action="store_true",help='use learning rate warm up for deep Network')
+    parser.add_argument("--warm_up", action="store_true",help='use learning rate warm up for deep Network')
 
     # Epoch 与频次控制
     parser.add_argument("--n_epochs", type=int, default=182, help='total nums of epochs')

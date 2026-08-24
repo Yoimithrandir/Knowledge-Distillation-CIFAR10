@@ -14,6 +14,7 @@ python -u CIFAR10_train.py `
 --model ResNet20  `
 --distill `
 --teacher_model ResNet56 --teacher_path checkpoints/CIFAR10/ResNet56/epoch_180.pth `
+-T 8.0 `
 --exclude_classes 3 `
 --amp  > logs/CIFAR10/ResNet20_distill_from_ResNet56_ex_3.log 2>&1 
 
