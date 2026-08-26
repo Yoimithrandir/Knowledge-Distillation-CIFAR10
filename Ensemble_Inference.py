@@ -78,51 +78,44 @@ def validate_ensemble_single_spec(
 
             # 通才模型前向传播
             logits_g = generalist_model(imgs)  # [B, num_classes]
-            
-            # 获取最可能的预测类别，形状 [B, 1]
-            _, top_1_indices = torch.topk(logits_g, k=1, dim=-1)
+            top_1_preds = torch.argmax(logits_g, dim=-1) #[B,]
 
-            batch_q = []
+            # 初始化全 Batch 的融合概率矩阵，默认填入通才的 Softmax 概率
+            q_batch = F.softmax(logits_g, dim=-1)  # [B, num_classes]
 
-            # 逐样本判断与融合
-            for b in range(batch_size):
-                sample_img = imgs[b:b+1]              # [1, C, H, W]
-                sample_logits_g = logits_g[b:b+1]      # [1, num_classes]
-                sample_top_1 = top_1_indices[b].item()
+            # 按专才并行处理
+            for spec in specialists_info:
+                focus_classes = spec["focus_classes"]
+                
+                # Mask为Batch中Top-1属于当前专才Focus Classes的样本掩码
+                focus_tensor = torch.tensor(focus_classes, device=device)
+                # mask 形状为 [B]，值为 True 表示该样本要使用当前专才
+                mask = torch.isin(top_1_preds, focus_tensor)
 
-                # 寻找与 Top-N 有交集的活跃专才
-                active_spec = None
-                for spec in specialists_info:
-                    focus_set = set(spec["focus_classes"])
-                    if  sample_top_1 in focus_set:  # 存在交集
-                        active_spec = spec
-                        break  # 最多只激活一个专才，找到即跳出
+                # 如果这个 Batch 里没有任何样本触发当前专才，直接跳过
+                if not mask.any():
+                    continue
 
-                # 计算概率分布 q
-                if active_spec is None:
-                    # 没有专才被激活，直接用通才的 Softmax 概率
-                    q_sample = F.softmax(sample_logits_g, dim=-1)
-                else:
-                    # 激活了一个专才，运行专才模型并调用 O(1) 解析解
-                    spec_out = active_spec["model"](sample_img)
-                    
-                    # 将专才模型的输出转化为 [1, K+1] 维 (K个Focus类 + 1个Dustbin)
-                    spec_logits = compute_specialist_logits(spec_out, active_spec["focus_classes"],device=device)
-                    
-                    # 直接调用单专才解析解函数
-                    q_sample = compute_ensemble_single_specialist_exact(
-                        logits_g=sample_logits_g,
-                        focus_classes=active_spec["focus_classes"],
-                        spec_logits=spec_logits,
-                        num_classes=num_classes
-                    )
+                # 提取触发当前专才的子 Batch
+                sub_imgs = imgs[mask]            # [N_sub, C, H, W]
+                sub_logits_g = logits_g[mask]    # [N_sub, num_classes]
 
-                batch_q.append(q_sample)
 
-            # 4. 拼接 Batch 并计算准确率
-            q_batch = torch.cat(batch_q, dim=0)  # [B, num_classes]
+                spec_out = spec["model"](sub_imgs)  # [N_sub, ...]
+                spec_logits = compute_specialist_logits(spec_out, focus_classes, device=device)
+
+                # 批量调用单专才解析解函数
+                q_sub = compute_ensemble_single_specialist_exact(
+                    logits_g=sub_logits_g,
+                    focus_classes=focus_classes,
+                    spec_logits=spec_logits,
+                    num_classes=num_classes
+                )
+
+                # 将计算好的子 Batch 结果写回原矩阵对应的位置
+                q_batch[mask] = q_sub
+
             preds = torch.argmax(q_batch, dim=-1)
-            
             correct_count += (preds == labels).sum().item()
             total_samples += batch_size
 
