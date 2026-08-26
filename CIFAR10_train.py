@@ -332,6 +332,8 @@ def train(args):
             save_checkpoint(save_path, model, optimizer, scheduler, scaler, args, epoch, iteration)
             print(f'Epoch {epoch} checkpoint saved to {save_path}!\n')
 
+
+    """训练信息打印"""
     total_time=time.time()-start_time
     print("="*50)
     print(f"Model: {args.model}")
