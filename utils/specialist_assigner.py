@@ -63,7 +63,7 @@ if __name__ == '__main__':
 
     device = 'cuda' if torch.cuda.is_available() else 'cpu'
     generalist_model = ResNet56()
-    checkpoint=torch.load(f="checkpoints\CIFAR10\ResNet56\epoch_180.pth")
+    checkpoint=torch.load(f="checkpoints/CIFAR10/ResNet56/epoch_180.pth")
     generalist_model.load_state_dict(checkpoint['model_state_dict'])
     _, _, test_loader = CIFAR10_get_dataloader()
     

@@ -261,7 +261,7 @@ def train(args):
                 scaler.update()
             else:
                 logits = model(imgs)
-                spec_logits = model(imgs)
+                spec_logits = compute_specialist_logits(logits, focus_classes, device)
                 mapped_labels = map_targets_to_specialist(labels, focus_classes, device)
                 loss=criterion(spec_logits,mapped_labels)
                     
