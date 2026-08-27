@@ -1,13 +1,13 @@
 # Knowledge Distilling on CIFAR-10
 
-基于 PyTorch 的 CIFAR-10 知识蒸馏实验框架。复现 ResNet / PlainNet 在 CIFAR-10 上的训练流程，并实现 Hinton 知识蒸馏（Knowledge Distillation），支持类别剔除（用于 specialist 实验）、TensorBoard 可视化、断点续训与测试集评估。
+基于 PyTorch 的 CIFAR-10 知识蒸馏实验框架。复现 ResNet / PlainNet 在 CIFAR-10 上的训练流程，并实现 Hinton 知识蒸馏（Knowledge Distillation），支持类别剔除、TensorBoard 可视化、断点续训与测试集评估。
 
 ## 功能特性
 
 - 实现 ResNet 与 PlainNet 两种网络结构（深度 20 / 32 / 44 / 56 / 110 / 1202）
 - 实现 Hinton 知识蒸馏损失：软标签 KL 散度 + 硬标签交叉熵
 - 支持加载教师模型、冻结教师参数、训练学生模型
-- 支持从训练 / 验证集中剔除指定类别（`--exclude_classes`），用于 specialist 等实验
+- 支持从训练 / 验证集中剔除指定类别（`--exclude_classes`）
 - 混合精度训练（AMP）、学习率 warm-up、权重衰减分组、断点续训
 - TensorBoard 记录训练 / 验证的 loss、acc、error、学习率
 - 测试集评估，支持对指定类别 logits 施加偏置（用于组合多模型输出）
@@ -182,19 +182,9 @@ loss = alpha * T^2 * KL(log_softmax(student_logits / T) || softmax(teacher_logit
 - 训练增强：`RandomCrop(32, padding=4, reflect)` + `RandomHorizontalFlip`
 - 归一化使用 CIFAR-10 的均值与标准差
 
-## 实验结果（参考）
 
-以下结果来自 `logs/` 中记录的训练日志，验证集为 5000 张，作为参考：
-
-| 实验 | 验证准确率 |
-| --- | --- |
-| ResNet20 | 91.30% |
-| ResNet56 | 94.32% |
-| ResNet20 蒸馏自 ResNet56（T=4.0, alpha=0.7） | 93.12% |
 
 ## 注意事项
 
-- `scripts/` 下的 shell 脚本为命令示例，部分参数与当前代码已不一致（例如旧版使用 `--deep_Network`，当前代码为 `--warm_up`；旧版使用 `--target_class`，当前为 `--target_classes`）。以本文档与 `--help` 输出为准。
 - 蒸馏训练时必须同时提供 `--teacher_model` 与 `--teacher_path`，否则会报错。
-- `checkpoints/`、`runs/` 中存在 `Specialist_*`、`Ensemble_*` 等历史实验产物，其对应源码（如 `utils/specialist_assigner.py`）当前未随仓库保留，仅作记录参考。
 - 断点权重通过 `--continue_train` + `--which_epoch` 加载，权重文件命名形如 `epoch_<n>.pth`。
